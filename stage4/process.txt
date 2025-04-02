@@ -1,0 +1,19 @@
+1) We learn spl language in this stage
+we write a code to print all odd numbers from 1 to 20 in spl as below
+```
+alias counter R0;
+counter = 0;
+while (counter <= 20) do
+    if (counter % 2 != 0) then
+        print counter;
+    endif;
+    counter = counter + 1;
+endwhile;
+```
+
+2) We compile it using
+./spl <path to .spl file>
+
+3) Then we load the file as bootstrap program
+
+4) Running it should print all odd numbers from 1 to 20
