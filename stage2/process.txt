@@ -13,16 +13,19 @@ And there the moon-bird rests from his flight
 To cool in the peppermint wind.
 
 4) load into xfs interface with
-# load --data $HOME/myexpos/sample.dat
+# load --data <Path to .dat file>
 
 5) Copy inode table from blocks 3,4 to check if file got loaded
-# copy 3 4 $HOME/myexpos/inode_table.txt
+# copy 3 4 <output path>
 
 6) another way to copy the inode table into the host system is through
 # dump --inodeusertable
 
 7) Now copy sample.dat back into host machine from xfs
-# copy 69 69 $HOME/myexpos/data.txt
+# copy 69 69 <Output Path>
 
 8) another way to copy data from xfs to host system is through
-# export sample.dat $HOME/myexpos/data.txt
+# export sample.dat <output path>
+
+
+NOTE: YOU CAN USE RELATIVE PATH ADDRESSING IN XFS-INTERFACE

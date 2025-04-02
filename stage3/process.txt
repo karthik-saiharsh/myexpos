@@ -1,0 +1,13 @@
+1) We write a program that loads right on boot of the os(bootstrap loader), and place it in disk block 0, mem page 1
+code:
+MOV R0, "HELLO_WORLD"
+MOV R16, R0
+PORT P1, R16
+OUT
+HALT
+
+
+2) We can load the bootstrap with the command
+# load --os <path to bootstrap file>
+
+3) Now, when xsm is run the code should execute right on boot
