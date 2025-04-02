@@ -1,0 +1,28 @@
+1) we launch the xfs interface
+and format the disk with xfs using `fdisk` command
+
+Disk free list keeps track of usage of disk.
+2) df command shows disk free list
+
+3)Create sample.dat file with content:
+There is a place where the sidewalk ends
+And before the street begins,
+And there the grass grows soft and white,
+And there the sun burns crimson bright,
+And there the moon-bird rests from his flight
+To cool in the peppermint wind.
+
+4) load into xfs interface with
+# load --data $HOME/myexpos/sample.dat
+
+5) Copy inode table from blocks 3,4 to check if file got loaded
+# copy 3 4 $HOME/myexpos/inode_table.txt
+
+6) another way to copy the inode table into the host system is through
+# dump --inodeusertable
+
+7) Now copy sample.dat back into host machine from xfs
+# copy 69 69 $HOME/myexpos/data.txt
+
+8) another way to copy data from xfs to host system is through
+# export sample.dat $HOME/myexpos/data.txt
