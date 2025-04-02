@@ -1,0 +1,84 @@
+1) In this stage we run a user level program, that runs in unprivilaged mode
+
+2) First, create a code file somewhere, which will generate(not print) the squares of the first 5 natural numbers:
+Code:
+```
+MOV R0, 1
+MOV R2, 5
+GE R2, R0
+JZ R2, 18
+MOV R1, R0
+MUL R1, R0
+BRKP
+ADD R0, 1
+JMP 2
+INT 10
+```
+
+
+3) Compile this using spl
+./spl <path to .spl file>
+
+4) To load a user level program, we can use the following command from xfs-interface
+# load --init <path to .xsm file>
+
+5) Now, A user program when terminating has to return the control back to the OS, since a process in unprivilaged mode does not have access to privilages instructions, we have to do this using an interrupt to the os. The interrupt for handling control back to os is INT10(graceful termination of the process).
+We'll code the in10 interrupt as well.
+
+
+6)Create a .spl file somewhere and we'll use it as out int10 interrupt handler
+code:
+```
+halt;
+```
+So for now the in10 interrupt will just cause the OS to halt
+
+7) We can load this code as the in10 handler using
+# load --int=10 <path int10 handler .xsm>
+
+8) we will also use the same halt program written in step 6 as the interrupt handler for an exception handler, i.e when the machine encounters an exception or trap, it will run the exhandler interrupt
+we can load the same code as exhandler using
+# load --exhandler <path to exhandler .xsm>
+// Load the same file as before
+
+9) So far we directly executed code as bootstrap. Now our bootstrap will be responsible for managine and loading user programs, unprivilaged programs, moving control between processes, etc.
+
+10) Create a .spl file for bootstrap program.
+code:
+```
+// loading INIT program from disk 7-8 to mem 65-66
+loadi(65,7);
+loadi(66,8);
+
+// loading INT 10 code from disk 35-36 to mem 22-23
+loadi(22,35);
+loadi(23,36);
+
+// loading ExHanding code from disk 15-16 to mem 2-3
+loadi(2,15);
+loadi(3,16);
+
+// initializing PTBR to default - 29696
+PTBR = PAGE_TABLE_BASE;
+
+// INIT Program needs 3 pages of memory
+PTLR = 3;
+
+// initialize page table for INIT Program
+[PTBR+0] =  65;
+[PTBR+1] = "0100";	// code page should be read only
+[PTBR+2] = 66;
+[PTBR+3] = "0100";
+[PTBR+4] = 76;
+[PTBR+5] = "0110";	// stack should be read+write
+
+[76*512] = 0;	// IP When INIT program starts
+SP = 2*512;
+
+ireturn;
+```
+
+
+11) Finally, run the ./xsm with debug and timer off with `./xsm --debug --timer 0`
+now, you can see the contents of registers in each step and see the square of numbers from 1 to 5 generated in
+R0 and R1
