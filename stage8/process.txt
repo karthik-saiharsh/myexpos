@@ -80,4 +80,6 @@ SP = 8*512;
 ireturn;
 ```
 
-6) When run, the word "TIMER" will be printed once for every 2 instructions executed by the machine in the backend
+6) Now load this code as the startup code with # load --os
+
+7) When run, the word "TIMER" will be printed once for every 2 instructions executed by the machine in the backend
