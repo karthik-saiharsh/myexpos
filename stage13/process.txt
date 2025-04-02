@@ -1,0 +1,161 @@
+1) So far we have been writing all the startup code in a single spl file. But this is not efficient. Since a file can't be longer than 4 words in expos, so we can't implement all functionality in one file.
+
+
+
+2) Instead like in programming, we create functions. One function for each task. Functions are called modules.
+Module 7 is the one resonsible for loading all the necessary tools required, like loading the libraries, setting page table entries for init and idle, setting PID, UPTR, KPTR, PTLR, PTBR, user area page number etc
+Setting the STATE field in the process table entry of INIT to CREATED. (INIT will not be scheduled immedietely, as the idle process is going to be scheduled first.)
+Transfer the entry point value from the header of the INIT process to the top of the user stack of the INIT process, as was done in the previous stage and
+Return from module to OS startup code using return statement in SPL.
+
+
+
+
+3) Create an spl file for boot module with this code
+code:
+```
+// load int 7 code from disk 29-30 to memory 16-17
+loadi(16, 29);
+loadi(17, 30);
+
+// load library code from disk 13-14 to memory 63-64
+loadi(63, 13);
+loadi(64, 14);
+
+// load init code from disk 7-8 to memory 65-66
+loadi(65, 7);
+loadi(66, 8);
+
+// loadi int 10 code from disk 35-36 to memory 22-23
+loadi(22, 35);
+loadi(23, 36);
+
+// load timer interrupt code from disk 17-18 to memory 4-5
+loadi(4, 17);
+loadi(5, 18);
+
+// load ExHandling code from disk 15-16 to memory 2-3
+loadi(2, 15);
+loadi(3, 16);
+
+PTBR = PAGE_TABLE_BASE + 20;
+PTLR = 10;
+
+// Initialize the page table for INIT program
+// library
+[PTBR + 0] = 63;
+[PTBR + 1] = "0100";
+[PTBR + 2] = 64;
+[PTBR + 3] = "0100";
+
+// Heap
+[PTBR + 4] = 78;
+[PTBR + 5] = "0110";
+[PTBR + 6] = 79;
+[PTBR + 7] = "0110";
+
+// code
+[PTBR + 8] = 65;
+[PTBR + 9] = "0100";
+[PTBR + 10] = 66;
+[PTBR + 11] = "0100";
+[PTBR + 12] = -1;
+[PTBR + 13] = "0000";
+[PTBR + 14] = -1;
+[PTBR + 15] = "0000";
+
+// Stack
+[PTBR + 16] = 76;
+[PTBR + 17] = "0110";
+[PTBR + 18] = 77;
+[PTBR + 19] = "0110";
+
+// setting up process table for INIT
+[PROCESS_TABLE + 16 + 1] = 1;
+[PROCESS_TABLE + 16 + 4] = CREATED;
+[PROCESS_TABLE + 16 + 11] = 80;
+[PROCESS_TABLE + 16 + 13] = 8 * 512;
+[PROCESS_TABLE + 16 + 12] = 0;
+[PROCESS_TABLE + 16 + 14] = PAGE_TABLE_BASE + 20;
+[PROCESS_TABLE + 16 + 15] = 10;
+
+[76 * 512] = [65 * 512 + 1];
+
+return;
+```
+
+
+
+4) Now let's remove this extra part from the os startup code, and from now on the startup code will only be responsible for loading the right modules at the right time, and nothing else will be added to it after this.
+startup code:
+```
+// load module 7 from disk blocks 67-68 to memory 54-55
+loadi(54, 67);
+loadi(55, 68);
+
+// load idle process from disk blocks 11-12 to memory 69-70
+loadi(69, 11);
+loadi(70, 12);
+
+SP = 82 * 512;
+
+call BOOT_MODULE;
+
+PTBR = PAGE_TABLE_BASE;
+PTLR = 10;
+
+// Library
+[PTBR + 0] = 63;
+[PTBR + 1] = "0100";
+[PTBR + 2] = 64;
+[PTBR + 3] = "0100";
+
+// Heap
+[PTBR + 4] = 78;
+[PTBR + 5] = "0110";
+[PTBR + 6] = 79;
+[PTBR + 7] = "0110";
+
+// Code
+[PTBR + 8] = 69;
+[PTBR + 9] = "0100";
+[PTBR + 10] = 70;
+[PTBR + 11] = "0100";
+[PTBR + 12] = -1;
+[PTBR + 13] = "0000";
+[PTBR + 14] = -1;
+[PTBR + 15] = "0000";
+
+// Stack
+[PTBR + 16] = 81;
+[PTBR + 17] = "0110";
+[PTBR + 18] = -1;
+[PTBR + 19] = "0000";
+
+[81 * 512] = [69 * 512 + 1];
+
+// setting up process table for IDLE
+[PROCESS_TABLE + 1] = 0;
+[PROCESS_TABLE + 4] = RUNNING;
+[PROCESS_TABLE + 11] = 82;
+[PROCESS_TABLE + 13] = 8 * 512;
+[PROCESS_TABLE + 12] = 0;
+[PROCESS_TABLE + 14] = PAGE_TABLE_BASE;
+[PROCESS_TABLE + 15] = 10;
+
+[SYSTEM_STATUS_TABLE + 1] = 0;
+
+SP = 8 * 512;
+
+ireturn;
+```
+
+
+
+5) Load this module as module 7 with
+# load --module 7 <path to module file>
+then load the startup file with
+# load --os <path to startup file>
+
+6) Then run xsm with time enabled.
+This will start executing the idle process first, and preempt it when after every timer interrupt is encountered.
