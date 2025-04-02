@@ -1,0 +1,26 @@
+1) This stage is about debugging.
+
+2) Adding a breakpoint in spl code allows program execution to halt midway through execution of code.
+When a break point is encountered in code, the xsm stops. You can then enter c to continue execution, and reg to view contents of the registers.
+
+3) We write an spl to generate(not print) list of numbers till 10.
+code:
+```
+alias counter R0;
+counter = 0;
+while(counter <= 10) do
+  if(counter%2 != 0) then
+    breakpoint;
+  endif;
+  counter = counter + 1;
+endwhile;
+```
+
+4) Now compile this using
+./spl <path to .spl file>
+
+5) Then load it as bootstrap code using
+# load --os <path to .xsm file>
+
+
+6) running this will halt at the break point. command c will continue execution, and reg command will display content of registers
