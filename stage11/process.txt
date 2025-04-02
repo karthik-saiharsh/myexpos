@@ -1,0 +1,31 @@
+1) This stage is just an introduction to expl.
+expl is a HLL programming language to write user programs for expos.
+
+2) You can find a compiler for expl programming language in expl folder of myexpos.
+
+3) Write a small expl program to print the first 10 natural numbers as follows:
+and save it with .expl syntax somewhere
+(in documentation the code is given to print first 50 natural numbers. I modified it to print only 10)
+code:
+```
+int main()
+{
+decl
+    int temp, num;
+enddecl
+begin
+    num = 1;
+    while (num <= 10) do
+        temp = exposcall("Write", -2, num);
+        num = num + 1;
+    endwhile;
+    return 0;
+end
+}
+```
+
+
+4) Compile this using the expl compiler as
+./expl <path to .expl code file>
+
+5) Load this as init program and run ./xsm, you will see the first 10 natural numbers printed
