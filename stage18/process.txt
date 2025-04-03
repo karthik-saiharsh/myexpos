@@ -1,0 +1,516 @@
+1) This stag is about implementing the Disk interrupt handler.
+So far we have been using loadi instruction statement, now we'll write an interrupt handler to handle disk handling, and i/o from disk.
+
+2) So we'll modify the resource manager module (module 0) because disk is also a resource
+module0.spl
+```
+alias functionNum R1;
+alias currentPID R2;
+
+// Acquire Disk
+if (functionNum == 3) then
+    while ([DISK_STATUS_TABLE] == 1) do
+        [PROCESS_TABLE + currentPID * 16 + 4] = WAIT_DISK;
+        multipush(R1, R2);
+        call MOD_5;
+        multipop(R1, R2);
+    endwhile;
+    [DISK_STATUS_TABLE] = 1;
+    [DISK_STATUS_TABLE + 4] = currentPID;
+    return;
+endif;
+
+// Acquire Terminal
+if (functionNum == 8) then
+    while ([TERMINAL_STATUS_TABLE] != 0) do
+        [PROCESS_TABLE + currentPID * 16 + 4] = WAIT_TERMINAL;
+        multipush(R1, R2);
+
+        call MOD_5;
+
+        multipop(R1, R2);
+    endwhile;
+
+    [TERMINAL_STATUS_TABLE] = 1;
+    [TERMINAL_STATUS_TABLE + 1] = currentPID;
+    return;
+endif;
+
+// Release Terminal
+if (functionNum == 9) then
+    if (currentPID != [TERMINAL_STATUS_TABLE + 1]) then
+        alias returnValue R0;
+        returnValue = -1;
+        return;
+    else
+        [TERMINAL_STATUS_TABLE] = 0;
+        alias i R3;
+        i = 0;
+        while (i < 16) do
+            if ([PROCESS_TABLE + i * 16 + 4] == WAIT_TERMINAL) then
+                [PROCESS_TABLE + 16 * i + 4] = READY;
+            endif;
+            i = i + 1;
+        endwhile;
+        alias returnValue R0;
+        returnValue = 0;
+        return;
+    endif;
+else
+    alias returnValue R0;
+    returnValue = -1;
+    return;
+endif;
+```
+
+3) we then update module 4 as follows
+```
+alias functionNum R1;
+alias currentPID R2;
+alias word R3;
+
+// Disk Load
+if (functionNum == 2) then
+    alias memoryPage R3;
+    alias diskBlock R4;
+    multipush(R1, R2, R3, R4);
+
+    R1 = 3;
+    R2 = currentPID;
+    call MOD_0;
+
+    multipop(R1, R2, R3, R4);
+
+    [DISK_STATUS_TABLE + 1] = 0;
+    [DISK_STATUS_TABLE + 2] = memoryPage;
+    [DISK_STATUS_TABLE + 3] = diskBlock;
+
+    load(memoryPage, diskBlock);
+
+    [PROCESS_TABLE + currentPID * 16 + 4] = WAIT_DISK;
+
+    call MOD_5;
+
+    return;
+endif;
+
+// Terminal Write
+if (functionNum == 3) then
+    multipush(R1, R2, R3);
+    functionNum = 8;
+
+    call MOD_0;
+
+    multipop(R1, R2, R3);
+
+    print word;
+
+    multipush(R1, R2, R3);
+
+    functionNum = 9;
+
+    call MOD_0;
+
+    multipop(R1, R2, R3);
+
+    return;
+endif;
+
+// Terminal Read
+if (functionNum == 4) then
+    multipush(R1, R2, R3);
+    functionNum = 8;
+
+    call MOD_0;
+
+    multipop(R1, R2, R3);
+
+    read;
+
+    [PROCESS_TABLE + currentPID * 16 + 4] = WAIT_TERMINAL;
+
+    multipush(R1, R2, R3);
+
+    call MOD_5;
+
+    multipop(R1, R2, R3);
+
+    [[PTBR + 2 * (word / 512)] * 512 + (word % 512)] = [PROCESS_TABLE + currentPID * 16 + 8];
+
+    return;
+endif;
+```
+
+4) Modify the interrupt 9 for exec call as follows:
+int9.spl
+```
+[PROCESS_TABLE + [SYSTEM_STATUS_TABLE + 1] * 16 + 13] = SP;
+
+alias userSP R0;
+userSP = SP;
+
+SP = [PROCESS_TABLE + [SYSTEM_STATUS_TABLE + 1] * 16 + 11] * 512 - 1;
+
+[PROCESS_TABLE + [SYSTEM_STATUS_TABLE + 1] * 16 + 9] = 9;
+
+alias physicalPageNumber R1;
+alias offset R2;
+alias physicalAddress R3;
+alias page_table R5;
+
+page_table = PAGE_TABLE_BASE + 20 * [SYSTEM_STATUS_TABLE + 1];
+
+physicalPageNumber = [page_table + 2 * ((userSP - 4) / 512)];
+offset = (userSP - 4) % 512;
+physicalAddress = physicalPageNumber * 512 + offset;
+
+alias fileName R6;
+fileName = [physicalAddress];
+
+alias inodeEntry R7;
+alias flag R8;
+
+inodeEntry = 0;
+flag = 0;
+
+while (inodeEntry < MAX_FILE_NUM) do
+    if (fileName == [INODE_TABLE + inodeEntry * 16 + 1]) then
+        if ([INODE_TABLE + inodeEntry * 16] == EXEC) then
+            flag = 1;
+            break;
+        endif;
+    endif;
+    inodeEntry = inodeEntry + 1;
+endwhile;
+
+if (flag == 0) then
+    physicalPageNumber = [page_table + 2 * ((userSP - 1) / 512)];
+    offset = (userSP - 1) % 512;
+    [physicalPageNumber * 512 + offset] = -1;
+    [PROCESS_TABLE + [SYSTEM_STATUS_TABLE + 1] * 16 + 9] = 0;
+    SP = userSP;
+    ireturn;
+endif;
+
+multipush(R0, R1, R2, R3, R4, R5, R6, R7, R8);
+
+R1 = 3;
+R2 = [SYSTEM_STATUS_TABLE + 1];
+
+call MOD_1;
+
+multipop(R0, R1, R2, R3, R4, R5, R6, R7, R8);
+
+alias userAreaPageNumber R9;
+userAreaPageNumber = [PROCESS_TABLE + [SYSTEM_STATUS_TABLE + 1] * 16 + 11];
+
+[MEMORY_FREE_LIST + userAreaPageNumber] = [MEMORY_FREE_LIST + userAreaPageNumber] + 1;
+
+[SYSTEM_STATUS_TABLE + 2] = [SYSTEM_STATUS_TABLE + 2] - 1;
+
+SP = userAreaPageNumber * 512;
+
+[PROCESS_TABLE + [SYSTEM_STATUS_TABLE + 1] * 16 + 4] = RUNNING;
+[PROCESS_TABLE + [SYSTEM_STATUS_TABLE + 1] * 16 + 7] = inodeEntry;
+
+// Allocating pages
+// Library
+[PTBR + 0] = 63;
+[PTBR + 1] = "0100";
+[PTBR + 2] = 64;
+[PTBR + 3] = "0100";
+
+multipush(R0, R1, R2, R3, R4, R5, R6, R7, R8, R9);
+
+// Heap
+R1 = 1;
+call MOD_2;
+[PTBR + 4] = R0;
+[PTBR + 5] = "0110";
+
+R1 = 1;
+call MOD_2;
+[PTBR + 6] = R0;
+[PTBR + 7] = "0110";
+
+// Stack
+R1 = 1;
+call MOD_2;
+[PTBR + 16] = R0;
+[PTBR + 17] = "0110";
+
+R1 = 1;
+call MOD_2;
+[PTBR + 18] = R0;
+[PTBR + 19] = "0110";
+
+multipop(R0, R1, R2, R3, R4, R5, R6, R7, R8, R9);
+
+// Code
+alias numBlocks R10;
+alias i R11;
+
+i = 0;
+numBlocks = (([INODE_TABLE + 16 * inodeEntry + 2] - 1) / 512) + 1;
+
+multipush(R0, R1, R2, R3, R4, R5, R6, R7, R8, R9);
+
+while (i < 4) do
+    if (i < numBlocks) then
+        R1 = 1;
+        call MOD_2;
+        [PTBR + 8 + 2 * i] = R0;
+        [PTBR + 9 + 2 * i] = "0100";
+    else
+        [PTBR + 8 + 2 * i] = -1;
+        [PTBR + 9 + 2 * i] = "0000";
+    endif;
+    i = i + 1;
+endwhile;
+
+multipop(R0, R1, R2, R3, R4, R5, R6, R7, R8, R9);
+
+i = 0;
+while (i < numBlocks) do
+
+    // loadi([PTBR + 8 + 2 * i], [INODE_TABLE + inodeEntry * 16 + 8 + i]);
+
+    multipush(R0, R1, R2, R3, R4, R5, R6, R7, R8, R9, R10, R11);
+
+    R1 = 2;
+    R2 = [SYSTEM_STATUS_TABLE + 1];
+    R3 = [PTBR + 8 + 2 * i];
+    R4 = [INODE_TABLE + inodeEntry * 16 + 8 + i];
+
+    call MOD_4;
+
+    multipop(R0, R1, R2, R3, R4, R5, R6, R7, R8, R9, R10, R11);
+
+    i = i + 1;
+endwhile;
+
+// per-process resource table initialization
+i = 1;
+while (i < 9) do
+    [([PROCESS_TABLE + [SYSTEM_STATUS_TABLE + 1] * 16 + 11] + 1) * 512 - 2 * i] = -1;
+    i = i + 1;
+endwhile;
+
+[[PTBR + 16] * 512] = [[PTBR + 8] * 512 + 1];
+
+SP = 8 * 512;
+[PROCESS_TABLE + [SYSTEM_STATUS_TABLE + 1] * 16 + 9] = 0;
+
+ireturn;
+```
+
+5) And then interrupt 2 as follows:
+int2.spl
+```
+breakpoint;
+
+[PROCESS_TABLE + [SYSTEM_STATUS_TABLE + 1] * 16 + 13] = SP;
+SP = [PROCESS_TABLE + [SYSTEM_STATUS_TABLE + 1] * 16 + 11] * 512 - 1;
+
+backup;
+
+[DISK_STATUS_TABLE] = 0;
+
+alias i R2;
+i = 1;
+while (i < 16) do
+    if ([PROCESS_TABLE + i * 16 + 4] == WAIT_DISK) then
+        [PROCESS_TABLE + i * 16 + 4] = READY;
+    endif;
+    i = i + 1;
+endwhile;
+
+restore;
+
+SP = [PROCESS_TABLE + [SYSTEM_STATUS_TABLE + 1] * 16 + 13];
+
+breakpoint;
+
+ireturn;
+```
+
+6) We then modify boot module to load all this in on boot
+module7.spl
+```
+// exhandler
+loadi(2, 15);
+loadi(3, 16);
+
+// timer interrupt
+loadi(4, 17);
+loadi(5, 18);
+
+// write interrupt
+loadi(16, 29);
+loadi(17, 30);
+
+// int 10
+loadi(22, 35);
+loadi(23, 36);
+
+// Library
+loadi(63, 13);
+loadi(64, 14);
+
+// init
+loadi(65, 7);
+loadi(66, 8);
+
+// module 5
+loadi(50, 63);
+loadi(51, 64);
+
+// module 0
+loadi(40, 53);
+loadi(41, 54);
+
+// module 4
+loadi(48, 61);
+loadi(49, 62);
+
+// console interrupt
+loadi(8, 21);
+loadi(9, 22);
+
+// int 6
+loadi(14, 27);
+loadi(15, 28);
+
+// int 9
+loadi(20, 33);
+loadi(21, 34);
+
+// module 1
+loadi(42, 55);
+loadi(43, 56);
+
+// module 2
+loadi(44, 57);
+loadi(45, 58);
+
+// inode user table
+loadi(59, 3);
+loadi(60, 4);
+
+// disk interrupt
+loadi(6, 19);
+loadi(7, 20);
+
+// memory free list initialization
+alias i R0;
+i = 0;
+while (i < 128) do
+    if (i < 76) then
+        [MEMORY_FREE_LIST  + i] = 1;
+    else
+        [MEMORY_FREE_LIST + i] = 0;
+    endif;
+    i = i + 1;
+endwhile;
+
+[MEMORY_FREE_LIST + 76] = 1;
+[MEMORY_FREE_LIST + 77] = 1;
+[MEMORY_FREE_LIST + 78] = 1;
+[MEMORY_FREE_LIST + 79] = 1;
+[MEMORY_FREE_LIST + 80] = 1;
+[MEMORY_FREE_LIST + 81] = 1;
+[MEMORY_FREE_LIST + 82] = 1;
+
+PTBR = PAGE_TABLE_BASE + 20;
+PTLR = 10;
+
+[PTBR + 0] = 63;
+[PTBR + 1] = "0100";
+[PTBR + 2] = 64;
+[PTBR + 3] = "0100";
+[PTBR + 4] = 78;
+[PTBR + 5] = "0110";
+[PTBR + 6] = 79;
+[PTBR + 7] = "0110";
+[PTBR + 8] = 65;
+[PTBR + 9] = "0100";
+[PTBR + 10] = 66;
+[PTBR + 11] = "0100";
+[PTBR + 12] = -1;
+[PTBR + 13] = "0000";
+[PTBR + 14] = -1;
+[PTBR + 15] = "0000";
+[PTBR + 16] = 76;
+[PTBR + 17] = "0110";
+[PTBR + 18] = 77;
+[PTBR + 19] = "0110";
+
+[PROCESS_TABLE + 16 + 1] = 1;
+[PROCESS_TABLE + 16 + 11] = 80;
+[PROCESS_TABLE + 16 + 12] = 0;
+[PROCESS_TABLE + 16 + 13] = 8 * 512;
+[PROCESS_TABLE + 16 + 14] = PTBR;
+[PROCESS_TABLE + 16 + 15] = PTLR;
+[PROCESS_TABLE + 16 + 4] = CREATED;
+[76 * 512] = [65 * 512 + 1];
+
+// per-process resource table for init
+i = 1;
+while (i < 9) do
+    [([PROCESS_TABLE + 16 + 11] + 1) * 512 - 2 * i] = -1;
+    i = i + 1;
+endwhile;
+
+i = 2;
+while (i < 16) do
+    [PROCESS_TABLE + 16 * i + 4] = TERMINATED;
+    i = i + 1;
+endwhile;
+
+[TERMINAL_STATUS_TABLE] = 0;
+[DISK_STATUS_TABLE] = 0;
+[SYSTEM_STATUS_TABLE + 0] = 1;
+[SYSTEM_STATUS_TABLE + 2] = 45;
+[SYSTEM_STATUS_TABLE + 3] = 0;
+
+return;
+```
+
+7) What we have done in this stage is modified the backend logic from previous stage where we load a file from disk into memory.
+So output will be same as assignment from previosu stage.
+init.expl(from prev stage's assignment)
+```
+int main() {
+    decl
+        int temp;
+        str m;
+        str fileName;
+    enddecl
+    begin
+        m = "Enter : ";
+        temp = exposcall("Write", -2, m);
+        temp = exposcall("Read", -1, fileName);
+        temp = exposcall("Exec", fileName);
+        return 0;
+    end
+}
+```
+
+8) odd.expl from prev stage assignment
+```
+int main() {
+    decl
+        int temp, n;
+    enddecl
+    begin
+        n = 1;
+        while (n < 100) do
+            temp = exposcall("Write", -2, n);
+            n = n + 2;
+        endwhile;
+        return 0;
+    end
+}
+```
+
+9) Run it as usual like in last stage and load all these files.
