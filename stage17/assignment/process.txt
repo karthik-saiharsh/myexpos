@@ -1,0 +1,33 @@
+1) In this stage we only implemented the exec system call but never called it. So now write a init program to do a exec call and load some file to be run
+
+init.expl
+```
+int main() {
+    decl
+        int temp;
+        str fileName;
+    enddecl
+    begin
+        temp = exposcall("Read", -1, fileName);
+        temp = exposcall("Exec", fileName);
+        return 0;
+    end
+}
+```
+
+2) Write an odd.expl
+```
+int main() {
+    decl
+        int temp, n;
+    enddecl
+    begin
+        n = 1;
+        while (n < 100) do
+            temp = exposcall("Write", -2, n);
+            n = n + 2;
+        endwhile;
+        return 0;
+    end
+}
+```
