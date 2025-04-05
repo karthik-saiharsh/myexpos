@@ -1,0 +1,472 @@
+1) Fork is implemented in int8
+int8.spl
+```
+[PROCESS_TABLE + [SYSTEM_STATUS_TABLE + 1] * 16 + 9] = 8;
+
+alias userSP R0;
+userSP = SP;
+
+[PROCESS_TABLE + [SYSTEM_STATUS_TABLE + 1] * 16 + 13] = SP;
+SP = [PROCESS_TABLE + [SYSTEM_STATUS_TABLE + 1] * 16 + 11] * 512 - 1;
+
+multipush(R0);
+
+R1 = 1;
+call PROCESS_MANAGER;
+alias newPID R2;
+newPID = R0;
+
+multipop(R0);
+
+if (newPID == -1) then
+    [PROCESS_TABLE + [SYSTEM_STATUS_TABLE + 1] * 16 + 9] = 0;
+    [[PTBR + 2 * ((userSP - 1)/512)] * 512 + (userSP - 1) % 512] = -1;
+    SP = [PROCESS_TABLE + [SYSTEM_STATUS_TABLE + 1] * 16 + 13];
+else
+    // if heap pages for parent are not allocated
+    if ([PTBR + 4] == -1) then
+        multipush(R0, R1, R2);
+
+        R1 = 1;
+        call MEMORY_MANAGER;
+        [PTBR + 4] = R0;
+        [PTBR + 5] = "0110";
+        R1 = 1;
+        call MEMORY_MANAGER;
+        [PTBR + 6] = R0;
+        [PTBR + 7] = "0110";
+
+        multipop(R0, R1, R2);
+    endif;
+
+    alias newPTBR R3;
+    newPTBR = PAGE_TABLE_BASE + 20 * newPID;
+
+    multipush(R0, R1, R2, R3);
+
+    R1 = 1;
+    call MEMORY_MANAGER;
+    [newPTBR + 16] = R0;
+    [newPTBR + 17] = "0110";
+    R1 = 1;
+    call MEMORY_MANAGER;
+    [newPTBR + 18] = R0;
+    [newPTBR + 19] = "0110";
+
+    multipop(R0, R1, R2, R3);
+    [PROCESS_TABLE + newPID * 16 + 3] = [PROCESS_TABLE + [SYSTEM_STATUS_TABLE + 1] * 16 + 3];
+    [PROCESS_TABLE + newPID * 16 + 6] = [PROCESS_TABLE + [SYSTEM_STATUS_TABLE + 1] * 16 + 6];
+    [PROCESS_TABLE + newPID * 16 + 10] = [PROCESS_TABLE + [SYSTEM_STATUS_TABLE + 1] * 16 + 10];
+    [PROCESS_TABLE + newPID * 16 + 7] = [PROCESS_TABLE + [SYSTEM_STATUS_TABLE + 1] * 16 + 7];
+    [PROCESS_TABLE + newPID * 16 + 13] = [PROCESS_TABLE + [SYSTEM_STATUS_TABLE + 1] * 16 + 13];
+
+    [PROCESS_TABLE + newPID * 16 + 9] = 0;
+    [PROCESS_TABLE + newPID * 16 + 12] = 0;
+    [PROCESS_TABLE + newPID * 16 + 0] = 0;
+    [PROCESS_TABLE + newPID * 16 + 2] = [SYSTEM_STATUS_TABLE + 1];
+    [PROCESS_TABLE + newPID * 16 + 4] = CREATED;
+
+    multipush(R0, R1, R2, R3);
+
+    R1 = 1;
+    call MEMORY_MANAGER;
+    R5 = R0;
+
+    multipop(R0, R1, R2, R3);
+
+    [PROCESS_TABLE + newPID * 16 + 11] = R5;
+
+    // initialization per process resourse table child
+    alias i R4;
+    i = 512 - 16;
+    while (i < 512) do
+        [[PROCESS_TABLE + newPID * 16 + 11] * 512 + i] = [[PROCESS_TABLE + [SYSTEM_STATUS_TABLE + 1] * 16 + 11] * 512 + i];
+        i = i + 1;
+    endwhile;
+
+    // disk map table for child
+    i = 0;
+    while (i < 10) do
+        [DISK_MAP_TABLE + 10 * newPID + i] = [DISK_MAP_TABLE + [SYSTEM_STATUS_TABLE + 1] * 10 + i];
+        i = i + 1;
+    endwhile;
+
+    // page table entries
+    i = 0;
+    while (i < 16) do
+        [newPTBR + i] = [PTBR + i];
+        [newPTBR + i + 1] = [PTBR + i + 1];
+        if ([newPTBR + i] != -1) then
+            [MEMORY_FREE_LIST + [newPTBR + i]] = [MEMORY_FREE_LIST + [newPTBR + i]] + 1;
+        endif;
+        i = i + 2;
+    endwhile;
+
+    // copy user stack contents
+    alias oldStack R5;
+    alias newStack R6;
+
+    oldStack = [PTBR + 16];
+    newStack = [newPTBR + 16];
+    i = 0;
+    while (i < 512) do
+        [newStack * 512 + i] = [oldStack * 512 + i];
+        i = i + 1;
+    endwhile;
+
+    oldStack = [PTBR + 18];
+    newStack = [newPTBR + 18];
+    i = 0;
+    while (i < 512) do
+        [newStack * 512 + i] = [oldStack * 512 + i];
+        i = i + 1;
+    endwhile;
+
+    [[PROCESS_TABLE + newPID * 16 + 11] * 512] = BP;
+    [PROCESS_TABLE + [SYSTEM_STATUS_TABLE + 1] * 16 + 9] = 0;
+
+    // return value
+    [[PTBR + 2 * ((userSP - 1) / 512)] * 512 + (userSP - 1) % 512] = newPID;
+    [[newPTBR + 2 * ((userSP - 1) / 512)] * 512 + (userSP - 1) % 512] = 0;
+
+    SP = [PROCESS_TABLE + [SYSTEM_STATUS_TABLE + 1] * 16 + 13];
+endif;
+ireturn;
+```
+
+2) Changes to scheduler
+moduel5.spl
+```
+alias currentPID R0;
+alias process_table_entry R1;
+
+currentPID = [SYSTEM_STATUS_TABLE + 1];
+process_table_entry = PROCESS_TABLE + 16 * currentPID;
+
+multipush(BP);
+
+[process_table_entry + 12] = SP % 512;
+[process_table_entry + 14] = PTBR;
+[process_table_entry + 15] = PTLR;
+
+alias i R2;
+alias state R3;
+alias newPID R4;
+
+newPID = 0;
+i = currentPID + 1;
+while (i < 16) do
+    state = [PROCESS_TABLE + i * 16 + 4];
+    if (state == READY || state == CREATED) then
+        newPID = i;
+        break;
+    endif;
+    i = i + 1;
+endwhile;
+
+process_table_entry = PROCESS_TABLE + (newPID * 16);
+SP = [process_table_entry + 11] * 512 + [process_table_entry + 12];
+PTBR = [process_table_entry + 14];
+PTLR = [process_table_entry + 15];
+
+[SYSTEM_STATUS_TABLE + 1] = newPID;
+
+if (state == CREATED) then
+    SP = [process_table_entry + 13];
+    BP = [[process_table_entry + 11] * 512];
+    [process_table_entry + 4] = RUNNING;
+    [process_table_entry + 9] = 0; // mode flag
+    ireturn;
+endif;
+
+[process_table_entry + 4] = RUNNING;
+
+multipop(BP);
+
+return;
+```
+
+3) Exit syscall in int10
+int10.spl
+```
+[PROCESS_TABLE + [SYSTEM_STATUS_TABLE + 1] * 16 + 9] = 10;
+
+[PROCESS_TABLE + [SYSTEM_STATUS_TABLE + 1] * 16 + 13] = SP;
+SP = [PROCESS_TABLE + [SYSTEM_STATUS_TABLE + 1] * 16 + 11] * 512 - 1;
+
+R1 = 3;
+R2 = [SYSTEM_STATUS_TABLE + 1];
+call PROCESS_MANAGER;
+call SCHEDULER;
+```
+
+4) changes to boot module
+mod7.spl
+```
+// exhandler
+loadi(2, 15);
+loadi(3, 16);
+
+// timer interrupt
+loadi(4, 17);
+loadi(5, 18);
+
+// write interrupt
+loadi(16, 29);
+loadi(17, 30);
+
+// int 10
+loadi(22, 35);
+loadi(23, 36);
+
+// int 8 (fork)
+loadi(18, 31);
+loadi(19, 32);
+
+// Library
+loadi(63, 13);
+loadi(64, 14);
+
+// init
+loadi(65, 7);
+loadi(66, 8);
+
+// module 5
+loadi(50, 63);
+loadi(51, 64);
+
+// module 0
+loadi(40, 53);
+loadi(41, 54);
+
+// module 4
+loadi(48, 61);
+loadi(49, 62);
+
+// console interrupt
+loadi(8, 21);
+loadi(9, 22);
+
+// int 6
+loadi(14, 27);
+loadi(15, 28);
+
+// int 9
+loadi(20, 33);
+loadi(21, 34);
+
+// module 1
+loadi(42, 55);
+loadi(43, 56);
+
+// module 2
+loadi(44, 57);
+loadi(45, 58);
+
+// inode user table
+loadi(59, 3);
+loadi(60, 4);
+
+// disk interrupt
+loadi(6, 19);
+loadi(7, 20);
+
+// disk free list
+loadi(61, 2);
+
+// memory free list initialization
+alias i R0;
+i = 0;
+while (i < 128) do
+    if (i < 76) then
+        [MEMORY_FREE_LIST  + i] = 1;
+    else
+        [MEMORY_FREE_LIST + i] = 0;
+    endif;
+    i = i + 1;
+endwhile;
+
+[MEMORY_FREE_LIST + 76] = 1;
+[MEMORY_FREE_LIST + 77] = 1;
+[MEMORY_FREE_LIST + 78] = 1;
+[MEMORY_FREE_LIST + 79] = 1;
+[MEMORY_FREE_LIST + 80] = 1;
+[MEMORY_FREE_LIST + 81] = 1;
+[MEMORY_FREE_LIST + 82] = 1;
+
+PTBR = PAGE_TABLE_BASE + 20;
+PTLR = 10;
+
+[PTBR + 0] = 63;
+[PTBR + 1] = "0100";
+[PTBR + 2] = 64;
+[PTBR + 3] = "0100";
+[PTBR + 4] = 78;
+[PTBR + 5] = "0110";
+[PTBR + 6] = 79;
+[PTBR + 7] = "0110";
+[PTBR + 8] = 65;
+[PTBR + 9] = "0100";
+[PTBR + 10] = 66;
+[PTBR + 11] = "0100";
+[PTBR + 12] = -1;
+[PTBR + 13] = "0000";
+[PTBR + 14] = -1;
+[PTBR + 15] = "0000";
+[PTBR + 16] = 76;
+[PTBR + 17] = "0110";
+[PTBR + 18] = 77;
+[PTBR + 19] = "0110";
+
+[PROCESS_TABLE + 16 + 1] = 1;
+[PROCESS_TABLE + 16 + 11] = 80;
+[PROCESS_TABLE + 16 + 12] = 0;
+[PROCESS_TABLE + 16 + 13] = 8 * 512;
+[PROCESS_TABLE + 16 + 14] = PTBR;
+[PROCESS_TABLE + 16 + 15] = PTLR;
+[PROCESS_TABLE + 16 + 4] = CREATED;
+[76 * 512] = [65 * 512 + 1];
+
+// per-process resource table for init
+i = 1;
+while (i < 9) do
+    [([PROCESS_TABLE + 16 + 11] + 1) * 512 - 2 * i] = -1;
+    i = i + 1;
+endwhile;
+
+// disk map table initialization for init
+
+[DISK_MAP_TABLE + 10 + 2] = -1;
+[DISK_MAP_TABLE + 10 + 3] = -1;
+[DISK_MAP_TABLE + 10 + 4] = 7;
+[DISK_MAP_TABLE + 10 + 5] = 8;
+[DISK_MAP_TABLE + 10 + 6] = -1;
+[DISK_MAP_TABLE + 10 + 7] = -1;
+[DISK_MAP_TABLE + 10 + 8] = -1;
+[DISK_MAP_TABLE + 10 + 9] = -1;
+
+i = 2;
+while (i < 16) do
+    [PROCESS_TABLE + 16 * i + 4] = TERMINATED;
+    i = i + 1;
+endwhile;
+
+[TERMINAL_STATUS_TABLE] = 0;
+[DISK_STATUS_TABLE] = 0;
+[SYSTEM_STATUS_TABLE + 1] = 0;
+[SYSTEM_STATUS_TABLE + 2] = 45;
+[SYSTEM_STATUS_TABLE + 3] = 0;
+
+return;
+```
+
+5) Changes to mod1.spl
+```
+alias functionNumber R1;
+alias currentPID R2;
+
+// get pcb entry
+if (functionNumber == 1) then
+    alias i R3;
+    i = 1;
+    while (i < 16) do
+        if ([PROCESS_TABLE + i * 16 + 4] == TERMINATED) then
+            break;
+        endif;
+        i = i + 1;
+    endwhile;
+    if (i == 16) then
+        R0 = -1;
+    else
+        [PROCESS_TABLE + i * 16 + 4] = ALLOCATED;
+        [PROCESS_TABLE + i * 16 + 1] = i;
+        [PROCESS_TABLE + i * 16 + 14] = PAGE_TABLE_BASE + (20 * i);
+        [PROCESS_TABLE + i * 16 + 15] = 10;
+        R0 = i;
+    endif;
+    return;
+endif;
+
+// free user areaPage
+if (functionNumber == 2) then
+    alias userAreaPageNumber R3;
+    userAreaPageNumber = [PROCESS_TABLE + 16 * currentPID + 11];
+    multipush(R1, R2, R3);
+    R1 = 2;
+    R2 = userAreaPageNumber;
+    call MOD_2;
+    multipop(R1, R2, R3);
+
+    return;
+endif;
+
+// exit process
+if (functionNumber == 3) then
+    multipush(R1, R2);
+
+    // to free page table
+    R1 = 4;
+    R2 = currentPID;
+    call MOD_1;
+
+    // to free user area page
+    R1 = 2;
+    R2 = currentPID;
+    call MOD_1;
+
+    multipop(R1, R2);
+
+    [PROCESS_TABLE + 16 * currentPID + 4] = TERMINATED;
+    return;
+endif;
+
+// free page table
+if (functionNumber == 4) then
+    [PTBR + 0] = -1;
+    [PTBR + 1] = "0000";
+    [PTBR + 2] = -1;
+    [PTBR + 3] = "0000";
+
+    alias i R3;
+    alias pageNumber R4;
+
+    i = 1;
+    while (i < (PTLR - 1)) do
+        pageNumber = [PTBR + 2 + 2 * i];
+        if (pageNumber != -1) then
+            multipush(R1, R2, R3, R4);
+
+            // to release page
+            R1 = 2;
+            R2 = pageNumber;
+            call MOD_2;
+
+            multipop(R1, R2, R3, R4);
+
+            [PTBR + 2 + 2 * i] = -1;
+            [PTBR + 3 + 2 * i] = "0000";
+        endif;
+        i = i + 1;
+    endwhile;
+
+    i = 2;
+    while (i < 10) do
+        if ([DISK_MAP_TABLE + currentPID * 10 + i] != -1) then
+            if (i < 4 || i > 7) then
+                multipush(R1, R2, R3, R4);
+
+                R1 = 4;
+                R3 = currentPID;
+                R2 = [DISK_MAP_TABLE + currentPID * 10 + i];
+
+                call MOD_2;
+
+                multipop(R1, R2, R3, R4);
+            endif;
+            [DISK_MAP_TABLE + currentPID * 10 + i] = -1;
+        endif;
+        i = i + 1;
+    endwhile;
+    return;
+endif;
+```
