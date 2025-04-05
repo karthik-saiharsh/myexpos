@@ -11,11 +11,9 @@ begin
 
     write(temp);
 	if(temp == 0) then
-		write("child");
-		temp = exposcall ( "Exec" ,"odd.xsm");
+		write("In Child");
 	else
-		write("parent");
-		temp = exposcall ( "Exec" ,"even.xsm");
+		write("In Parent");
 
 	endif;
 
